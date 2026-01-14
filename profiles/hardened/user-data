@@ -1,0 +1,257 @@
+#cloud-config
+# Profile: Hardened Server (based on CIS Benchmark RHEL 9)
+# Usage: scripts/build_iso.sh --profile profiles/hardened ...
+# Note: This profile applies hardening measures inspired by CIS Benchmark
+
+hostname: hardened
+fqdn: hardened.local
+
+users:
+  - name: admin
+    groups: [wheel]
+    sudo: ["ALL=(ALL) NOPASSWD:ALL"]
+    shell: /bin/bash
+    lock_passwd: true
+    ssh_authorized_keys:
+      - "ssh-ed25519 AAAA_PLACEHOLDER_REPLACE_WITH_YOUR_KEY"
+
+packages:
+  - aide
+  - audit
+  - policycoreutils-python-utils
+  - firewalld
+  - chrony
+  - vim
+  - rsyslog
+
+write_files:
+  # CIS 1.1.x - Mount configuration
+  - path: /etc/modprobe.d/CIS.conf
+    content: |
+      # CIS 1.1.1.x - Disable unnecessary filesystems
+      install cramfs /bin/true
+      install squashfs /bin/true
+      install udf /bin/true
+      install usb-storage /bin/true
+      # CIS 3.4.x - Disable unnecessary network protocols
+      install dccp /bin/true
+      install sctp /bin/true
+      install rds /bin/true
+      install tipc /bin/true
+    owner: root:root
+    permissions: '0644'
+
+  # CIS 1.4.x - Security sysctl
+  - path: /etc/sysctl.d/99-cis-hardening.conf
+    content: |
+      # CIS 3.3.1 - Source routed packets
+      net.ipv4.conf.all.accept_source_route = 0
+      net.ipv4.conf.default.accept_source_route = 0
+      net.ipv6.conf.all.accept_source_route = 0
+      net.ipv6.conf.default.accept_source_route = 0
+
+      # CIS 3.3.2 - ICMP redirects
+      net.ipv4.conf.all.accept_redirects = 0
+      net.ipv4.conf.default.accept_redirects = 0
+      net.ipv6.conf.all.accept_redirects = 0
+      net.ipv6.conf.default.accept_redirects = 0
+
+      # CIS 3.3.3 - Secure ICMP redirects
+      net.ipv4.conf.all.secure_redirects = 0
+      net.ipv4.conf.default.secure_redirects = 0
+
+      # CIS 3.3.4 - Log suspicious packets
+      net.ipv4.conf.all.log_martians = 1
+      net.ipv4.conf.default.log_martians = 1
+
+      # CIS 3.3.5 - Ignore broadcast ICMP
+      net.ipv4.icmp_echo_ignore_broadcasts = 1
+
+      # CIS 3.3.6 - Ignore bogus ICMP responses
+      net.ipv4.icmp_ignore_bogus_error_responses = 1
+
+      # CIS 3.3.7 - Reverse path filtering
+      net.ipv4.conf.all.rp_filter = 1
+      net.ipv4.conf.default.rp_filter = 1
+
+      # CIS 3.3.8 - TCP SYN Cookies
+      net.ipv4.tcp_syncookies = 1
+
+      # CIS 3.3.9 - IPv6 router advertisements
+      net.ipv6.conf.all.accept_ra = 0
+      net.ipv6.conf.default.accept_ra = 0
+
+      # Additional hardening
+      kernel.randomize_va_space = 2
+      kernel.dmesg_restrict = 1
+      kernel.kptr_restrict = 2
+      fs.suid_dumpable = 0
+    owner: root:root
+    permissions: '0644'
+
+  # CIS 5.2.x - Hardened SSH configuration
+  - path: /etc/ssh/sshd_config.d/99-cis-hardening.conf
+    content: |
+      # CIS 5.2.4
+      Protocol 2
+      # CIS 5.2.5
+      LogLevel VERBOSE
+      # CIS 5.2.6
+      MaxAuthTries 4
+      # CIS 5.2.7
+      IgnoreRhosts yes
+      # CIS 5.2.8
+      HostbasedAuthentication no
+      # CIS 5.2.9
+      PermitRootLogin no
+      # CIS 5.2.10
+      PermitEmptyPasswords no
+      # CIS 5.2.11
+      PermitUserEnvironment no
+      # CIS 5.2.13
+      Ciphers aes128-ctr,aes192-ctr,aes256-ctr,aes128-gcm@openssh.com,aes256-gcm@openssh.com
+      # CIS 5.2.14
+      MACs hmac-sha2-256,hmac-sha2-512,hmac-sha2-256-etm@openssh.com,hmac-sha2-512-etm@openssh.com
+      # CIS 5.2.15
+      KexAlgorithms curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521
+      # CIS 5.2.16
+      ClientAliveInterval 300
+      ClientAliveCountMax 3
+      # CIS 5.2.17
+      LoginGraceTime 60
+      # CIS 5.2.19
+      MaxStartups 10:30:60
+      # CIS 5.2.20
+      MaxSessions 10
+      # CIS 5.2.21
+      Banner /etc/issue.net
+    owner: root:root
+    permissions: '0600'
+
+  # CIS 1.8.1.x - Warning banner
+  - path: /etc/issue
+    content: |
+      **************************************************************************
+      WARNING: Access restricted to authorized users only.
+      All activities are logged and monitored.
+      **************************************************************************
+    owner: root:root
+    permissions: '0644'
+
+  - path: /etc/issue.net
+    content: |
+      **************************************************************************
+      WARNING: Access restricted to authorized users only.
+      All activities are logged and monitored.
+      **************************************************************************
+    owner: root:root
+    permissions: '0644'
+
+  # CIS 4.2.x - auditd configuration
+  - path: /etc/audit/rules.d/cis.rules
+    content: |
+      # CIS 4.2.3.1 - Date/time changes
+      -a always,exit -F arch=b64 -S adjtimex -S settimeofday -k time-change
+      -a always,exit -F arch=b32 -S adjtimex -S settimeofday -S stime -k time-change
+      -w /etc/localtime -p wa -k time-change
+
+      # CIS 4.2.3.2 - User/group changes
+      -w /etc/group -p wa -k identity
+      -w /etc/passwd -p wa -k identity
+      -w /etc/gshadow -p wa -k identity
+      -w /etc/shadow -p wa -k identity
+      -w /etc/security/opasswd -p wa -k identity
+
+      # CIS 4.2.3.4 - Network changes
+      -a always,exit -F arch=b64 -S sethostname -S setdomainname -k system-locale
+      -w /etc/issue -p wa -k system-locale
+      -w /etc/issue.net -p wa -k system-locale
+      -w /etc/hosts -p wa -k system-locale
+      -w /etc/hostname -p wa -k system-locale
+
+      # CIS 4.2.3.7 - File access failures
+      -a always,exit -F arch=b64 -S creat -S open -S openat -S truncate -S ftruncate -F exit=-EACCES -F auid>=1000 -F auid!=4294967295 -k access
+      -a always,exit -F arch=b64 -S creat -S open -S openat -S truncate -S ftruncate -F exit=-EPERM -F auid>=1000 -F auid!=4294967295 -k access
+
+      # CIS 4.2.3.9 - File deletion
+      -a always,exit -F arch=b64 -S unlink -S unlinkat -S rename -S renameat -F auid>=1000 -F auid!=4294967295 -k delete
+
+      # CIS 4.2.3.11 - sudoers changes
+      -w /etc/sudoers -p wa -k scope
+      -w /etc/sudoers.d/ -p wa -k scope
+
+      # CIS 4.2.3.12 - Sudo actions
+      -w /var/log/sudo.log -p wa -k actions
+
+      # CIS 4.2.3.13 - Kernel module loading
+      -w /sbin/insmod -p x -k modules
+      -w /sbin/rmmod -p x -k modules
+      -w /sbin/modprobe -p x -k modules
+      -a always,exit -F arch=b64 -S init_module -S delete_module -k modules
+    owner: root:root
+    permissions: '0640'
+
+  # Post-install hardening script
+  - path: /opt/scripts/harden.sh
+    content: |
+      #!/bin/bash
+      set -e
+
+      echo "=== Applying CIS hardening ==="
+
+      # Apply sysctl
+      sysctl --system
+
+      # CIS 1.5.1 - Bootloader permissions
+      chmod 600 /boot/grub2/grub.cfg 2>/dev/null || chmod 600 /boot/grub2/grubenv 2>/dev/null || true
+
+      # CIS 1.6.x - SELinux (already configured in kickstart)
+      sestatus || true
+
+      # CIS 5.4.1 - Auth file permissions
+      chmod 644 /etc/passwd
+      chmod 644 /etc/group
+      chmod 000 /etc/shadow
+      chmod 000 /etc/gshadow
+
+      # CIS 5.5.x - PAM configuration (umask, timeout)
+      if ! grep -q "^TMOUT" /etc/profile; then
+          echo "readonly TMOUT=900" >> /etc/profile
+          echo "export TMOUT" >> /etc/profile
+      fi
+
+      # CIS 6.1.x - System permissions
+      chmod 600 /etc/crontab
+      chmod 700 /etc/cron.d
+      chmod 700 /etc/cron.daily
+      chmod 700 /etc/cron.hourly
+      chmod 700 /etc/cron.weekly
+      chmod 700 /etc/cron.monthly
+
+      # Enable security services
+      systemctl enable --now auditd
+      systemctl enable --now rsyslog
+      systemctl enable --now chronyd
+
+      # Initialize AIDE (file integrity database)
+      if command -v aide >/dev/null 2>&1; then
+          aide --init
+          mv /var/lib/aide/aide.db.new.gz /var/lib/aide/aide.db.gz 2>/dev/null || true
+      fi
+
+      # Regenerate audit rules
+      augenrules --load
+
+      # Restart SSH to apply configuration
+      systemctl restart sshd
+
+      echo "=== Hardening complete ==="
+      echo "Note: Verify compliance with 'oscap' or a CIS scanner"
+    owner: root:root
+    permissions: '0700'
+
+runcmd:
+  # Run hardening script
+  - /opt/scripts/harden.sh
+  # cloud-init marker
+  - echo "cloud-init hardened ok" > /etc/cloud/cloud-init-ok

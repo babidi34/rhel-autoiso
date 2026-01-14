@@ -8,7 +8,7 @@ users:
     sudo: ["ALL=(ALL) NOPASSWD:ALL"]
     shell: /bin/bash
     ssh_authorized_keys:
-      - "ssh-ed25519 AAAA_PLACEHOLDER"
+      - "ssh-ed25519 AAAA_PLACEHOLDER_REPLACE_WITH_YOUR_KEY"
 
 packages:
   - vim

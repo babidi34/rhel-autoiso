@@ -1,0 +1,80 @@
+#cloud-config
+# Profile: Database Server (PostgreSQL)
+# Usage: scripts/build_iso.sh --profile profiles/database ...
+
+hostname: dbserver
+fqdn: dbserver.local
+
+users:
+  - name: admin
+    groups: [wheel]
+    sudo: ["ALL=(ALL) NOPASSWD:ALL"]
+    shell: /bin/bash
+    ssh_authorized_keys:
+      - "ssh-ed25519 AAAA_PLACEHOLDER_REPLACE_WITH_YOUR_KEY"
+
+packages:
+  - postgresql-server
+  - postgresql-contrib
+  - firewalld
+  - vim
+  - curl
+  - htop
+
+write_files:
+  # PostgreSQL initialization script
+  - path: /opt/scripts/init-postgres.sh
+    content: |
+      #!/bin/bash
+      set -e
+
+      # Initialize the cluster if not already done
+      if [ ! -f /var/lib/pgsql/data/PG_VERSION ]; then
+          postgresql-setup --initdb
+      fi
+
+      # Configure authentication
+      PG_HBA="/var/lib/pgsql/data/pg_hba.conf"
+      if ! grep -q "host.*0.0.0.0/0" "$PG_HBA"; then
+          echo "# Remote connections (adjust according to your needs)" >> "$PG_HBA"
+          echo "host    all             all             10.0.0.0/8              scram-sha-256" >> "$PG_HBA"
+          echo "host    all             all             172.16.0.0/12           scram-sha-256" >> "$PG_HBA"
+          echo "host    all             all             192.168.0.0/16          scram-sha-256" >> "$PG_HBA"
+      fi
+
+      # Configure listening on all interfaces
+      PG_CONF="/var/lib/pgsql/data/postgresql.conf"
+      if ! grep -q "^listen_addresses" "$PG_CONF"; then
+          echo "listen_addresses = '*'" >> "$PG_CONF"
+      fi
+
+      # Start PostgreSQL
+      systemctl enable --now postgresql
+
+      echo "PostgreSQL initialized successfully"
+    owner: root:root
+    permissions: '0755'
+
+  # sysctl configuration for PostgreSQL
+  - path: /etc/sysctl.d/90-postgresql.conf
+    content: |
+      # Memory optimizations for PostgreSQL
+      vm.swappiness = 10
+      vm.dirty_ratio = 40
+      vm.dirty_background_ratio = 10
+    owner: root:root
+    permissions: '0644'
+
+runcmd:
+  # Apply sysctl
+  - sysctl --system
+  # Initialize PostgreSQL
+  - /opt/scripts/init-postgres.sh
+  # Configure firewall
+  - firewall-cmd --permanent --add-service=postgresql
+  - firewall-cmd --reload
+  # Create an application user (password must be changed!)
+  - sudo -u postgres psql -c "CREATE USER appuser WITH PASSWORD 'CHANGEME_PASSWORD';" || true
+  - sudo -u postgres psql -c "CREATE DATABASE appdb OWNER appuser;" || true
+  # cloud-init marker
+  - echo "cloud-init database ok" > /etc/cloud/cloud-init-ok

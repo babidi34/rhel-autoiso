@@ -1,0 +1,87 @@
+#cloud-config
+# Profile: Web Server (Nginx + PHP-FPM)
+# Usage: scripts/build_iso.sh --profile profiles/webserver ...
+
+hostname: webserver
+fqdn: webserver.local
+
+users:
+  - name: admin
+    groups: [wheel]
+    sudo: ["ALL=(ALL) NOPASSWD:ALL"]
+    shell: /bin/bash
+    ssh_authorized_keys:
+      - "ssh-ed25519 AAAA_PLACEHOLDER_REPLACE_WITH_YOUR_KEY"
+
+packages:
+  - nginx
+  - php-fpm
+  - php-mysqlnd
+  - php-json
+  - php-xml
+  - php-mbstring
+  - php-opcache
+  - firewalld
+  - vim
+  - curl
+  - htop
+
+write_files:
+  - path: /etc/nginx/conf.d/default.conf
+    content: |
+      server {
+          listen 80 default_server;
+          listen [::]:80 default_server;
+          server_name _;
+          root /var/www/html;
+          index index.php index.html;
+
+          location / {
+              try_files $uri $uri/ =404;
+          }
+
+          location ~ \.php$ {
+              fastcgi_pass unix:/run/php-fpm/www.sock;
+              fastcgi_index index.php;
+              fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+              include fastcgi_params;
+          }
+
+          location ~ /\.ht {
+              deny all;
+          }
+      }
+    owner: root:root
+    permissions: '0644'
+
+  - path: /var/www/html/index.php
+    content: |
+      <?php
+      echo "<h1>Web Server OK</h1>";
+      echo "<p>Hostname: " . gethostname() . "</p>";
+      echo "<p>PHP Version: " . phpversion() . "</p>";
+      phpinfo();
+    owner: nginx:nginx
+    permissions: '0644'
+
+  - path: /var/www/html/health.php
+    content: |
+      <?php
+      header('Content-Type: application/json');
+      echo json_encode(['status' => 'ok', 'timestamp' => time()]);
+    owner: nginx:nginx
+    permissions: '0644'
+
+runcmd:
+  # Enable and start services
+  - systemctl enable --now nginx
+  - systemctl enable --now php-fpm
+  # Configure firewall
+  - firewall-cmd --permanent --add-service=http
+  - firewall-cmd --permanent --add-service=https
+  - firewall-cmd --reload
+  # Permissions
+  - chown -R nginx:nginx /var/www/html
+  - chmod -R 755 /var/www/html
+  # cloud-init marker
+  - echo "cloud-init webserver ok" > /etc/cloud/cloud-init-ok
