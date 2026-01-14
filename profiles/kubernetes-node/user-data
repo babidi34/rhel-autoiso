@@ -1,0 +1,126 @@
+#cloud-config
+# Profile: Kubernetes Node (containerd + kubelet)
+# Usage: scripts/build_iso.sh --profile profiles/kubernetes-node ...
+# Note: This profile prepares the node, cluster join must be done manually
+
+hostname: k8s-node
+fqdn: k8s-node.local
+
+users:
+  - name: admin
+    groups: [wheel]
+    sudo: ["ALL=(ALL) NOPASSWD:ALL"]
+    shell: /bin/bash
+    ssh_authorized_keys:
+      - "ssh-ed25519 AAAA_PLACEHOLDER_REPLACE_WITH_YOUR_KEY"
+
+packages:
+  - vim
+  - curl
+  - htop
+  - iproute-tc
+  - conntrack-tools
+
+write_files:
+  # Required kernel modules
+  - path: /etc/modules-load.d/k8s.conf
+    content: |
+      overlay
+      br_netfilter
+    owner: root:root
+    permissions: '0644'
+
+  # sysctl parameters for Kubernetes
+  - path: /etc/sysctl.d/k8s.conf
+    content: |
+      net.bridge.bridge-nf-call-iptables  = 1
+      net.bridge.bridge-nf-call-ip6tables = 1
+      net.ipv4.ip_forward                 = 1
+    owner: root:root
+    permissions: '0644'
+
+  # Kubernetes repo
+  - path: /etc/yum.repos.d/kubernetes.repo
+    content: |
+      [kubernetes]
+      name=Kubernetes
+      baseurl=https://pkgs.k8s.io/core:/stable:/v1.31/rpm/
+      enabled=1
+      gpgcheck=1
+      gpgkey=https://pkgs.k8s.io/core:/stable:/v1.31/rpm/repodata/repomd.xml.key
+      exclude=kubelet kubeadm kubectl cri-tools kubernetes-cni
+    owner: root:root
+    permissions: '0644'
+
+  # containerd configuration
+  - path: /etc/containerd/config.toml
+    content: |
+      version = 2
+      [plugins]
+        [plugins."io.containerd.grpc.v1.cri"]
+          sandbox_image = "registry.k8s.io/pause:3.10"
+          [plugins."io.containerd.grpc.v1.cri".containerd]
+            [plugins."io.containerd.grpc.v1.cri".containerd.runtimes]
+              [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runc]
+                runtime_type = "io.containerd.runc.v2"
+                [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runc.options]
+                  SystemdCgroup = true
+    owner: root:root
+    permissions: '0644'
+
+  # Kubernetes installation script
+  - path: /opt/scripts/setup-k8s.sh
+    content: |
+      #!/bin/bash
+      set -e
+
+      echo "=== Kubernetes node configuration ==="
+
+      # Load modules
+      modprobe overlay
+      modprobe br_netfilter
+
+      # Apply sysctl
+      sysctl --system
+
+      # Disable swap (required for kubelet)
+      swapoff -a
+      sed -i '/swap/d' /etc/fstab
+
+      # Disable SELinux for Kubernetes (or configure properly)
+      # Note: In production, configure SELinux with appropriate policies
+      setenforce 0 || true
+      sed -i 's/^SELINUX=enforcing$/SELINUX=permissive/' /etc/selinux/config
+
+      # Install containerd
+      dnf install -y containerd.io || dnf install -y containerd
+
+      # Configure containerd
+      mkdir -p /etc/containerd
+      if [ ! -f /etc/containerd/config.toml.bak ]; then
+          containerd config default > /etc/containerd/config.toml.bak
+      fi
+
+      systemctl enable --now containerd
+
+      # Install Kubernetes components
+      dnf install -y kubelet kubeadm kubectl --disableexcludes=kubernetes
+
+      systemctl enable kubelet
+
+      echo "=== Node ready for kubeadm join ==="
+      echo "To join the cluster, run:"
+      echo "  kubeadm join <control-plane>:6443 --token <token> --discovery-token-ca-cert-hash sha256:<hash>"
+    owner: root:root
+    permissions: '0755'
+
+runcmd:
+  # Configure firewall for Kubernetes
+  - firewall-cmd --permanent --add-port=10250/tcp  # kubelet API
+  - firewall-cmd --permanent --add-port=10256/tcp  # kube-proxy
+  - firewall-cmd --permanent --add-port=30000-32767/tcp  # NodePort Services
+  - firewall-cmd --reload
+  # Run setup
+  - /opt/scripts/setup-k8s.sh
+  # cloud-init marker
+  - echo "cloud-init kubernetes-node ok" > /etc/cloud/cloud-init-ok
